@@ -50,6 +50,52 @@ class CommentTranslationsTest {
         assertNull(translations[key]?.notice)
     }
 
+
+    @Test fun postTitleAndBodyTranslateTogetherAndToggleBackToOriginal() = runTest {
+        val translations = CommentTranslations()
+        val titleKey = TranslationKey(7, "Hello title", "fr", plainText = true)
+        val bodyKey = TranslationKey(7, "<p>Hello body</p>", "fr")
+        var htmlCalls = 0
+        var textCalls = 0
+        val service = object : CommentTranslationService {
+            override suspend fun languageOptions() = TranslationLanguages("fr", mapOf("fr" to "French"))
+            override suspend fun translate(html: String, targetLanguage: String): CommentTranslationResult {
+                htmlCalls++
+                return CommentTranslationResult.Translated("<p>Bonjour corps</p>")
+            }
+            override suspend fun translateText(text: String, targetLanguage: String): CommentTranslationResult {
+                textCalls++
+                return CommentTranslationResult.Translated("Bonjour titre")
+            }
+        }
+        translations.toggleAll(listOf(titleKey, bodyKey), service)
+        assertEquals(1, textCalls)
+        assertEquals(1, htmlCalls)
+        assertEquals("Bonjour titre", translations[titleKey]?.visibleHtml)
+        assertEquals("<p>Bonjour corps</p>", translations[bodyKey]?.visibleHtml)
+        translations.toggleAll(listOf(titleKey, bodyKey), service)
+        assertNull(translations[titleKey]?.visibleHtml)
+        assertNull(translations[bodyKey]?.visibleHtml)
+        translations.toggleAll(listOf(titleKey, bodyKey), service)
+        assertEquals("Bonjour titre", translations[titleKey]?.visibleHtml)
+        assertEquals("<p>Bonjour corps</p>", translations[bodyKey]?.visibleHtml)
+        assertEquals(1, textCalls)
+        assertEquals(1, htmlCalls)
+    }
+
+    @Test fun translationFailureShowsServiceMessage() = runTest {
+        val translations = CommentTranslations()
+        val key = TranslationKey(1, "Hello", "fr")
+        val service = object : CommentTranslationService {
+            override suspend fun languageOptions() = TranslationLanguages("fr", mapOf("fr" to "French"))
+            override suspend fun translate(html: String, targetLanguage: String): CommentTranslationResult =
+                throw IllegalStateException("Enable AI features in settings")
+        }
+        translations.toggle(key, service)
+        assertEquals("Enable AI features in settings", translations[key]?.notice)
+        assertEquals(true, translations[key]?.retry)
+    }
+
     @Test fun rowAndDialogShareOneRequestAndKeepExplicitOriginal() = runTest {
         val translations = CommentTranslations()
         val key = TranslationKey(1, "Hello", "fr")

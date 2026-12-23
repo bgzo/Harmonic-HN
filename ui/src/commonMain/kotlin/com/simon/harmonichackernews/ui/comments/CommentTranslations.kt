@@ -47,22 +47,45 @@ import com.simon.harmonichackernews.resources.translated_by_google_white
 import com.simon.harmonichackernews.resources.ic_translate
 import com.simon.harmonichackernews.settings.CommentTranslationPreferences
 import com.simon.harmonichackernews.settings.CommentTranslationMode
+import com.simon.harmonichackernews.presentation.StoryListItemSnapshot
+import com.simon.harmonichackernews.ui.content.storyTitlePresentation
 import com.simon.harmonichackernews.ui.common.HarmonicLoadingIndicator
 import com.simon.harmonichackernews.ui.common.HarmonicTooltip
 import com.simon.harmonichackernews.ui.theme.HarmonicTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
 internal val LocalCommentTranslation = staticCompositionLocalOf<CommentTranslationService?> { null }
 
-internal data class TranslationKey(val id: Int, val html: String, val language: String)
+internal data class TranslationKey(
+    val id: Int,
+    val html: String,
+    val language: String,
+    val plainText: Boolean = false,
+)
 
 internal fun PortableCommentItem.translationKey(language: String?): TranslationKey? {
     val html = expandedAnchorText
     if (language == null || html.isNullOrBlank() || html in placeholders) return null
     return TranslationKey(id, html, language)
+}
+
+internal fun postTranslationKeys(
+    story: StoryListItemSnapshot,
+    language: String?,
+    preferences: CommentTranslationPreferences,
+): List<TranslationKey> {
+    if (language == null || !preferences.enabled || !preferences.translatePosts ||
+        preferences.mode == CommentTranslationMode.Details
+    ) return emptyList()
+    return buildList {
+        val title = storyTitlePresentation(story.title, story.pdfTitle, story.videoTitle).text.trim()
+        if (title.isNotEmpty()) add(TranslationKey(story.id, title, language, plainText = true))
+        story.text?.takeIf { it.isNotBlank() }?.let { add(TranslationKey(story.id, it, language)) }
+    }
 }
 
 private val placeholders = setOf("[deleted]", "[dead]", "[flagged]", "[delayed]")
@@ -98,7 +121,9 @@ internal class CommentTranslations {
                 entries[key] = TranslationDisplay(loading = true, notice = "Downloading comment translation…")
             }
             entries[key] = TranslationDisplay(loading = true)
-            entries[key] = when (val result = service.translate(key.html, key.language)) {
+            val result = if (key.plainText) service.translateText(key.html, key.language)
+                else service.translate(key.html, key.language)
+            entries[key] = when (result) {
                 is CommentTranslationResult.Translated -> TranslationDisplay(translated = result.html)
                 CommentTranslationResult.SameLanguage -> TranslationDisplay(notice = "Already in the selected language")
                 CommentTranslationResult.Unsupported -> TranslationDisplay(notice = "Language unavailable")
@@ -106,8 +131,34 @@ internal class CommentTranslations {
         } catch (cancelled: CancellationException) {
             entries.remove(key)
             throw cancelled
-        } catch (_: Exception) {
-            entries[key] = TranslationDisplay(notice = "Translation failed. Tap to retry.", retry = true)
+        } catch (error: Exception) {
+            val message = error.message?.lineSequence()?.firstOrNull()?.take(160)
+                ?.takeIf(String::isNotBlank) ?: "Translation failed. Tap to retry."
+            entries[key] = TranslationDisplay(notice = message, retry = true)
+        }
+    }
+
+    suspend fun translateAll(keys: List<TranslationKey>, service: CommentTranslationService) {
+        for (key in keys) {
+            val prior = entries[key]
+            if (prior?.translated != null) {
+                if (prior.showOriginal) entries[key] = prior.copy(showOriginal = false)
+            } else if (prior == null || prior.retry) {
+                toggle(key, service)
+            }
+        }
+    }
+
+    suspend fun toggleAll(keys: List<TranslationKey>, service: CommentTranslationService) {
+        if (keys.isEmpty()) return
+        if (keys.all { entries[it]?.translated != null }) {
+            val showingOriginal = keys.any { entries[it]?.showOriginal == true }
+            val nextShowOriginal = !showingOriginal
+            for (key in keys) {
+                entries[key] = entries.getValue(key).copy(showOriginal = nextShowOriginal)
+            }
+        } else {
+            translateAll(keys, service)
         }
     }
 }
@@ -167,6 +218,26 @@ internal fun TranslateVisibleComments(
     }
 }
 
+@Composable
+internal fun TranslateVisiblePost(
+    translations: CommentTranslations,
+    keys: List<TranslationKey>,
+    listState: LazyListState,
+) {
+    val service = LocalCommentTranslation.current ?: return
+    if (keys.isEmpty()) return
+    LaunchedEffect(translations, keys, listState, service) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 && keys.any { translations[it] == null }
+        }.distinctUntilChanged().collect { visible ->
+            if (visible) {
+                val pending = keys.filter { translations[it] == null }
+                if (pending.isNotEmpty()) translations.translateAll(pending, service)
+            }
+        }
+    }
+}
+
 internal fun nextVisibleSiblings(rows: List<PortableVisibleComment>): IntArray {
     val nextByParent = mutableMapOf<Int, Int>()
     val siblings = IntArray(rows.size) { -1 }
@@ -177,32 +248,59 @@ internal fun nextVisibleSiblings(rows: List<PortableVisibleComment>): IntArray {
 }
 
 @Composable
-internal fun TranslationButton(key: TranslationKey, translations: CommentTranslations, inDialog: Boolean = false) {
+internal fun TranslationButton(
+    key: TranslationKey,
+    translations: CommentTranslations,
+    inDialog: Boolean = false,
+) = TranslationButton(
+    keys = listOf(key),
+    translations = translations,
+    subject = "comment",
+    inDialog = inDialog,
+)
+
+@Composable
+internal fun PostTranslationButton(
+    keys: List<TranslationKey>,
+    translations: CommentTranslations,
+) = TranslationButton(keys = keys, translations = translations, subject = "post")
+
+@Composable
+private fun TranslationButton(
+    keys: List<TranslationKey>,
+    translations: CommentTranslations,
+    subject: String,
+    inDialog: Boolean = false,
+) {
     val service = LocalCommentTranslation.current ?: return
     val scope = rememberCoroutineScope()
-    val state = translations[key]
+    val states = keys.map { translations[it] }
+    val loading = states.any { it?.loading == true }
+    val notice = states.firstNotNullOfOrNull { it?.notice }
+    val retry = states.any { it?.retry == true }
+    val showingTranslation = keys.isNotEmpty() && states.all { it?.visibleHtml != null }
     val label = when {
-        state?.loading == true -> "Translating comment"
-        state?.visibleHtml != null -> "Show original comment"
-        state?.notice != null -> state.notice
+        loading -> "Translating $subject"
+        notice != null -> notice
+        showingTranslation -> "Show original $subject"
         service.requiresGoogleAttribution -> "Translate with Google"
-        else -> "Translate comment"
+        else -> "Translate $subject"
     }
     HarmonicTooltip(label) {
         IconButton(
-            onClick = { scope.launch { translations.toggle(key, service) } },
+            onClick = { scope.launch { translations.toggleAll(keys, service) } },
             colors = if (inDialog) IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                 else IconButtonDefaults.iconButtonColors(),
-            enabled = state?.loading != true && (state?.notice == null || state.retry),
+            enabled = !loading && (notice == null || retry),
             modifier = if (inDialog) Modifier.size(48.dp) else Modifier.size(width = 32.dp, height = 22.dp),
         ) {
             val iconSize = if (inDialog) 20.dp else 16.dp
-            if (state?.loading == true) {
+            if (loading) {
                 HarmonicLoadingIndicator(Modifier.size(iconSize).semantics { contentDescription = label })
             } else {
                 Icon(
                     painterResource(Res.drawable.ic_translate), label, Modifier.size(iconSize),
-                    tint = if (state?.visibleHtml != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    tint = if (showingTranslation) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                 )
             }
         }

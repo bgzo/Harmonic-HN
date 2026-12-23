@@ -261,6 +261,10 @@ fun CommentsScreen(
     val mode = settings.translation.mode
     if (translationTarget != null && mode == CommentTranslationMode.Automatic) {
         TranslateVisibleComments(controller.translations, translationTarget, listState, animatedRows.rows, settings.collapseParent)
+        val postKeys = remember(controller.story, translationTarget, settings.translation) {
+            postTranslationKeys(controller.story, translationTarget, settings.translation)
+        }
+        TranslateVisiblePost(controller.translations, postKeys, listState)
     }
     val animateCommentPlacement = rememberCommentPlacementAnimation(visibleComments, animateComments)
     PrefetchCommentContent(

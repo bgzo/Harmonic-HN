@@ -12,7 +12,7 @@ data class SettingsSearchCapabilities(
     val commentsSwipeBack: Boolean = false,
     val peekStoryHeader: Boolean = true,
     val articleCategories: Boolean = true,
-    val commentTranslation: Boolean = false,
+    val commentTranslation: Boolean = true,
     val naturalVoiceAvailable: Boolean = false,
 )
 

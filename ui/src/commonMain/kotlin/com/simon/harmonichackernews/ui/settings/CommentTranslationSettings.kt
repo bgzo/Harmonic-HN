@@ -17,12 +17,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.simon.harmonichackernews.resources.Res
 import com.simon.harmonichackernews.resources.ic_info
+import com.simon.harmonichackernews.resources.ic_subject
 import com.simon.harmonichackernews.resources.ic_translate
 import com.simon.harmonichackernews.resources.ic_visibility
 import kotlinx.coroutines.delay
 import com.simon.harmonichackernews.settings.AppSettingsRepository
 import com.simon.harmonichackernews.settings.CommentBooleanPreference
 import com.simon.harmonichackernews.settings.CommentTranslationMode
+import com.simon.harmonichackernews.settings.CommentTranslationProvider
 import com.simon.harmonichackernews.ui.comments.*
 import com.simon.harmonichackernews.ui.content.CommentRow
 import androidx.compose.ui.window.Dialog
@@ -46,7 +48,11 @@ import org.jetbrains.compose.resources.painterResource
 import kotlin.time.Clock
 
 @Composable
-fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: () -> Unit) {
+fun CommentTranslationSettingsRoute(
+    repository: AppSettingsRepository,
+    onBack: () -> Unit,
+    deviceAvailable: Boolean = false,
+) {
     val service = LocalCommentTranslation.current
     val options = service?.rememberLanguageOptions()
     if (service == null || options == null || options.names.isEmpty()) {
@@ -63,9 +69,15 @@ fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: (
     }
     val settings by repository.updates.collectAsStateWithLifecycle(initialValue = repository.snapshot())
     val prefs = settings.comments.translation
+    val effectiveProvider = if (prefs.provider == CommentTranslationProvider.OnDevice && !deviceAvailable) {
+        CommentTranslationProvider.Ai
+    } else {
+        prefs.provider
+    }
     val defaultLanguage = options.defaultLanguage
     val languages = options.names
-    val defaultLabel = "Device language (" + languages.getValue(defaultLanguage) + ")"
+    val defaultLabel = (if (service.aiPowered) "Default language (" else "Device language (") +
+        languages.getValue(defaultLanguage) + ")"
     var showDisclaimer by rememberSaveable { mutableStateOf(false) }
     var chooseLanguage by rememberSaveable { mutableStateOf(false) }
     val display = CommentDisplaySettings.from(
@@ -87,10 +99,29 @@ fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: (
     ) {
         item {
             SettingsCategory("Translation") {
+                if (deviceAvailable) {
+                    SegmentedSetting(
+                        title = "Engine",
+                        summary = effectiveProvider.description,
+                        options = CommentTranslationProvider.entries.map { it to it.label },
+                        selected = effectiveProvider,
+                        onSelected = repository::setTranslationProvider,
+                    )
+                    SettingsDivider()
+                }
                 SegmentedSetting(
                     title = "Translate comments", summary = prefs.mode.description,
                     options = CommentTranslationMode.entries.map { it to it.label },
                     selected = prefs.mode, onSelected = repository::setTranslationMode,
+                )
+                SettingsDivider()
+                SwitchSettingRow(
+                    title = "Translate posts",
+                    summary = "Translate the post title and text in discussions",
+                    icon = Res.drawable.ic_subject,
+                    checked = prefs.translatePosts,
+                    enabled = prefs.enabled && prefs.mode != CommentTranslationMode.Details,
+                    onCheckedChange = { repository.setCommentBoolean(CommentBooleanPreference.TRANSLATE_POSTS, it) },
                 )
                 SettingsDivider()
                 SwitchSettingRow(
@@ -107,9 +138,14 @@ fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: (
         }
         item {
             Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-                val explanation = if (service.requiresGoogleAttribution)
-                    "Google Translate runs on this device. Language models download on first use."
-                else "Comments are translated on this device. iOS may ask you to download a language."
+                val explanation = when {
+                    service.aiPowered -> "Translations use the AI model configured in AI features. " +
+                        "Results are cached and requests run one at a time to limit token use. " +
+                        "Enable AI features and choose a model in AI settings."
+                    service.requiresGoogleAttribution ->
+                        "Google Translate runs on this device. Language models download on first use."
+                    else -> "Comments and posts are translated on this device. iOS may ask you to download a language."
+                }
                 Text(explanation,
                     style = MaterialTheme.typography.bodySmall)
                 if (service.requiresGoogleAttribution) {
@@ -174,7 +210,9 @@ private fun TranslationCommentPreview(display: CommentDisplaySettings, language:
     val key = sample.translationKey(language.takeIf { prefs.enabled && prefs.mode != CommentTranslationMode.Details })
     val translations = controller.translations
     LaunchedEffect(controller, key) {
-        if (key != null && prefs.mode == CommentTranslationMode.Automatic && translations[key] == null) {
+        if (key != null && prefs.mode == CommentTranslationMode.Automatic && translations[key] == null &&
+            !service.aiPowered
+        ) {
             // Let the preview demonstrate the waiting state even with a cached model.
             delay(650)
             if (translations[key] == null) translations.toggle(key, service)
@@ -187,7 +225,8 @@ private fun TranslationCommentPreview(display: CommentDisplaySettings, language:
         storyAuthor = null, accountUser = null, userTag = null, subtreeReplyCount = 0,
         collapseParent = true, showTopLevelIndicator = false, isThreadRow = true, age = "1h",
         translationEnabled = true,
-        waitingForTranslation = key != null && prefs.waitingToShowTranslation(translations[key]),
+        waitingForTranslation = key != null && !service.aiPowered &&
+            prefs.waitingToShowTranslation(translations[key]),
         translatedHtml = translations[key]?.visibleHtml, translationNotice = translations[key]?.notice,
         headerAction = {
             AnimatedContent(key, contentKey = { it != null }, label = "Preview translate button") { buttonKey ->

@@ -45,6 +45,7 @@ import com.simon.harmonichackernews.settings.StoredSettingsMutator
 import com.simon.harmonichackernews.settings.StoredUserSettings
 import com.simon.harmonichackernews.settings.SettingsResetUseCase
 import com.simon.harmonichackernews.settings.AppLaunchStateStore
+import com.simon.harmonichackernews.translation.AiTranslationService
 import com.simon.harmonichackernews.settings.AppearanceRuntime
 import com.simon.harmonichackernews.settings.NighttimeScheduleStore
 import com.simon.harmonichackernews.settings.ThemeUserSettings
@@ -164,6 +165,14 @@ class HarmonicAppComposition(
     val aiModelDefaults = AiModelDefaultsUseCase(
         settings = aiSummarySettings,
         catalog = network.aiModelCatalogRepository,
+    )
+    val aiTranslation = AiTranslationService(
+        settings = aiSummarySettings,
+        summaries = network.summaryUseCase,
+        localEngine = platform.localSummary,
+        localReady = { platform.localSummary?.isReady() == true },
+        localModelId = { localModels?.selectedModel?.id },
+        fallbackLanguages = platform.commentTranslation?.let { service -> { service.languageOptions() } },
     )
     val settingsReset = SettingsResetUseCase(
         defaultSettings = host.settingsStore,

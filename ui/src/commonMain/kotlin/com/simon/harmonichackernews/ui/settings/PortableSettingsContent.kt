@@ -112,9 +112,7 @@ fun PortableSettingsDetail(
             onThreadDepthRequested = { onNavigate(SettingsSection.ThreadDepth, true) },
             onQuoteHighlightingRequested = { onNavigate(SettingsSection.QuoteHighlighting, true) },
             onMonoBlocksRequested = { onNavigate(SettingsSection.MonoBlocks, true) },
-            onTranslationRequested = app.platform.commentTranslation?.let {
-                { onNavigate(SettingsSection.CommentTranslation, true) }
-            },
+            onTranslationRequested = { onNavigate(SettingsSection.CommentTranslation, true) },
             onUserAvatarsRequested = { onNavigate(SettingsSection.UserAvatars, true) },
         )
         SettingsSection.StoriesSpacing -> StoriesSpacingSettingsRoute(app.settings, app.articleCategorySettings, onBack)
@@ -126,7 +124,10 @@ fun PortableSettingsDetail(
         SettingsSection.QuoteHighlighting -> QuoteHighlightingSettingsRoute(app.settings, onBack)
         SettingsSection.MonoBlocks -> MonoBlocksSettingsRoute(app.settings, onBack)
         SettingsSection.ClickedPosts -> ClickedPostsSettingsRoute(app.settings, onBack, app.articleCategorySettings)
-        SettingsSection.CommentTranslation -> CommentTranslationSettingsRoute(app.settings, onBack)
+        SettingsSection.CommentTranslation -> CommentTranslationSettingsRoute(
+            app.settings, onBack,
+            deviceAvailable = app.platform.commentTranslation != null,
+        )
         SettingsSection.UserAvatars -> UserAvatarSettingsRoute(app.settings, onBack)
         SettingsSection.ThreadDepth -> ThreadDepthIndicatorsSettingsRoute(app.settings, onBack)
         SettingsSection.WebLinks -> WebLinksSettingsRoute(

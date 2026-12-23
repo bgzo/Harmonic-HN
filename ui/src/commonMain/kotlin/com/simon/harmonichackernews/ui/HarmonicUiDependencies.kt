@@ -13,6 +13,7 @@ import com.simon.harmonichackernews.presentation.UserProfileRuntime
 import com.simon.harmonichackernews.presentation.UserProfileSession
 import com.simon.harmonichackernews.network.ReferenceLinkPreviewRuntime
 import com.simon.harmonichackernews.settings.DataSettingsRuntime
+import com.simon.harmonichackernews.settings.CommentTranslationProvider
 import com.simon.harmonichackernews.platform.LocalCalendarDate
 import com.simon.harmonichackernews.summary.LocalSummarySettingsRuntime
 import com.simon.harmonichackernews.resources.BundledHarmonicResources
@@ -58,6 +59,7 @@ class HarmonicUiDependencies(
     val debugAccountIdentity = app.debugAccountIdentity
     val accountActivityUsername: String? get() = app.accountActivityUsername
     val aiSummarySettings = app.aiSummarySettings
+    val aiTranslation = app.aiTranslation
     val aiModelDefaults = app.aiModelDefaults
     val localModels = app.localModels
     val articleCategorySettings = app.articleCategorySettings
@@ -120,12 +122,27 @@ fun ProvideHarmonicUiDependencies(
         dependencies.installBundledResources()
     }
     val settings = dependencies.settings
-    LaunchedEffect(settings, dependencies.platform.commentTranslation) {
-        val service = dependencies.platform.commentTranslation ?: return@LaunchedEffect
+    val translationProvider by remember(settings) {
+        settings.updates.map { it.comments.translation.provider }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(settings) {
+        settings.snapshot().comments.translation.provider
+    })
+    val translationService = remember(
+        translationProvider,
+        dependencies.platform.commentTranslation,
+        dependencies.aiTranslation,
+    ) {
+        when (translationProvider) {
+            CommentTranslationProvider.Ai -> dependencies.aiTranslation
+            CommentTranslationProvider.OnDevice ->
+                dependencies.platform.commentTranslation ?: dependencies.aiTranslation
+        }
+    }
+    LaunchedEffect(settings, translationService) {
         settings.updates.map { it.comments.translation.enabled }.distinctUntilChanged().collect { enabled ->
             if (enabled) {
                 try {
-                    service.prepare { dependencies.userMessages.show("Downloading comment translation…") }
+                    translationService.prepare { dependencies.userMessages.show("Downloading comment translation…") }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -139,7 +156,7 @@ fun ProvideHarmonicUiDependencies(
     }.collectAsStateWithLifecycle(initialValue = remember(settings) { settings.snapshot().surfaceEffects })
     CompositionLocalProvider(
         LocalHarmonicUiDependencies provides dependencies,
-        LocalCommentTranslation provides dependencies.platform.commentTranslation,
+        LocalCommentTranslation provides translationService,
         LocalHazePreferences provides surfaceEffects,
     ) {
         AppDialogBackdropHost(content)

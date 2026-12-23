@@ -97,6 +97,8 @@ object UserPreferenceKeys {
     const val TRANSLATION_ENABLED = "pref_comment_translation"
     const val SHOW_ORIGINAL_WHILE_TRANSLATING = "pref_comment_translation_show_original"
     const val TRANSLATION_MODE = "pref_comment_translation_mode"
+    const val TRANSLATION_PROVIDER = "pref_comment_translation_provider"
+    const val TRANSLATION_POSTS = "pref_comment_translation_posts"
     const val TRANSLATION_LANGUAGE = "pref_comment_translation_language"
     const val USER_AVATARS_ENABLED = "pref_user_avatars_enabled"
     const val USER_AVATAR_OPTIONS = "pref_user_avatar_options"
@@ -314,6 +316,10 @@ class StoredUserSettings(
                     enabled = boolean(UserPreferenceKeys.TRANSLATION_ENABLED, false),
                     mode = CommentTranslationMode.entries.find { it.name == store.getString(UserPreferenceKeys.TRANSLATION_MODE) }
                         ?: CommentTranslationMode.Button,
+                    provider = CommentTranslationProvider.entries.find {
+                        it.name == store.getString(UserPreferenceKeys.TRANSLATION_PROVIDER)
+                    } ?: CommentTranslationProvider.OnDevice,
+                    translatePosts = boolean(UserPreferenceKeys.TRANSLATION_POSTS, true),
                     language = string(UserPreferenceKeys.TRANSLATION_LANGUAGE, ""),
                     showOriginalWhileTranslating = boolean(UserPreferenceKeys.SHOW_ORIGINAL_WHILE_TRANSLATING, true),
                 ),

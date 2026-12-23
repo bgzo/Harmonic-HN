@@ -175,6 +175,16 @@ fun CommentsHeader(
         pdfTitle = story.pdfTitle,
         videoTitle = story.videoTitle,
     )
+    val translationLanguage = translationTarget(settings.translation)
+    val postKeys = remember(story.id, storyTitle.text, story.text, translationLanguage, settings.translation) {
+        postTranslationKeys(story, translationLanguage, settings.translation)
+    }
+    val translatedTitle = postKeys.firstOrNull { it.plainText }
+        ?.let(controller.translations::get)?.visibleHtml
+    val bodyTranslationKey = postKeys.firstOrNull { !it.plainText }
+    val translatedBodyHtml = controller.translations[bodyTranslationKey]?.visibleHtml
+    val postTranslationNotice = postKeys.asSequence()
+        .mapNotNull { controller.translations[it]?.notice }.firstOrNull()
     val pollOptions = remember(story.pollOptions, contentVersion) {
         story.pollOptions?.map { option ->
             PollOptionUi(
@@ -391,21 +401,26 @@ fun CommentsHeader(
                                         }
                                         val title: @Composable (Modifier) -> Unit = { modifier ->
                                             Column(modifier.storyOpeningLayer(opening?.targetTitle)) {
-                                                StoryTitleText(
-                                                    text = storyTitle.text,
-                                                    badge = storyTitle.badge,
-                                                    // Preserve text when its wrapping is unchanged. When the
-                                                    // image crosses the title, fade through at the two endpoints.
-                                                    modifier = Modifier.sharedElement(
-                                                        rememberSharedContentState(titleLayout), visibility,
-                                                        boundsTransform = boundsTransform,
-                                                    ).semantics { heading() },
-                                                    color = colors.onSurface,
-                                                    fontFamily = headerTypography.family,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = (headerTypography.commentsHeaderTitleSize * if (sideImage) 0.85f else 1f).sp,
-                                                    style = textStyle,
-                                                )
+                                                Row(verticalAlignment = Alignment.Top) {
+                                                    StoryTitleText(
+                                                        text = translatedTitle ?: storyTitle.text,
+                                                        badge = storyTitle.badge,
+                                                        // Preserve text when its wrapping is unchanged. When the
+                                                        // image crosses the title, fade through at the two endpoints.
+                                                        modifier = Modifier.weight(1f).sharedElement(
+                                                            rememberSharedContentState(titleLayout), visibility,
+                                                            boundsTransform = boundsTransform,
+                                                        ).semantics { heading() },
+                                                        color = colors.onSurface,
+                                                        fontFamily = headerTypography.family,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = (headerTypography.commentsHeaderTitleSize * if (sideImage) 0.85f else 1f).sp,
+                                                        style = textStyle,
+                                                    )
+                                                    if (postKeys.isNotEmpty()) {
+                                                        PostTranslationButton(postKeys, controller.translations)
+                                                    }
+                                                }
                                                 com.simon.harmonichackernews.ui.content.StoryCategoryLabels(
                                                     if (settings.showHeaderCategories) categories.labels else emptyList(), 1f,
                                                     tintedSurface = visibleHeaderBackground.takeIf { settings.tintHeader },
@@ -574,6 +589,7 @@ fun CommentsHeader(
                                 HeaderStoryBody(
                                     story = story,
                                     settings = settings,
+                                    translatedHtml = translatedBodyHtml,
                                     suppressedReferenceUrl = controller.suppressedHeaderReferenceUrl,
                                     onReferenceLongClick = { link, bounds, sourceContentLayer ->
                                         controller.showReferencePreview(
@@ -593,6 +609,15 @@ fun CommentsHeader(
                                         )
                                     },
                                 )
+                                postTranslationNotice?.let { notice ->
+                                    Text(
+                                        text = notice,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontFamily = headerTypography.family,
+                                        fontSize = 12.sp,
+                                    )
+                                }
                                 HeaderColorContent(visibleHeaderBackground) { background ->
                                     LinkPreviewContent(story, contentVersion, settings, background, enabled = linkPreviewsEnabled)
                                 }

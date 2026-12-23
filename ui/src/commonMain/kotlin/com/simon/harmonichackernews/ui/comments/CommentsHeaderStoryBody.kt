@@ -244,19 +244,21 @@ fun HeaderStoryBody(
         GraphicsLayer?,
     ) -> Unit,
     onLinkLongClick: (String, String, androidx.compose.ui.geometry.Rect) -> Unit,
+    translatedHtml: String? = null,
 ) {
-    if (story.text.isNullOrBlank()) return
+    val bodyHtml = translatedHtml ?: story.text
+    if (bodyHtml.isNullOrBlank()) return
     val typography = rememberContentTypography(
         preferredFont = settings.font,
         commentTextSize = settings.preferredTextSize,
     )
-    val references = remember(story.text, settings.collectReferenceLinks) {
-        if (settings.collectReferenceLinks) CollectedReferenceLinks.parse(story.text) else null
+    val references = remember(bodyHtml, settings.collectReferenceLinks) {
+        if (settings.collectReferenceLinks) CollectedReferenceLinks.parse(bodyHtml) else null
     }
     val contentBlocks = references
         ?.takeIf(CollectedReferenceLinks.Result::hasLinks)
         ?.contentBlocks
-        ?: listOf(CollectedReferenceLinks.ContentBlock.text(story.text))
+        ?: listOf(CollectedReferenceLinks.ContentBlock.text(bodyHtml))
     val interleaved = references?.hasInterleavedLinks() == true
     SelectionContainer {
         Column(
